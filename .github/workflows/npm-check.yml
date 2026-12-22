@@ -1,0 +1,88 @@
+# Shared npm check. A repository calls it with:
+#
+#   jobs:
+#     npm:
+#       uses: SunrisesIllNeverSee/.github/.github/workflows/npm-check.yml@main
+#       with:
+#         directories: '["client"]'
+#
+# The result to require is "npm / verified".
+name: npm check
+
+on:
+  workflow_call:
+    inputs:
+      directories:
+        description: JSON list of folders that hold a package-lock.json
+        type: string
+        default: '["."]'
+      node-version:
+        type: string
+        default: '22'
+      run:
+        description: Commands that must pass in every folder
+        type: string
+        default: npm test
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check (${{ matrix.directory }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: ${{ fromJSON(inputs.directories) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: Install exactly what the lockfile says, without package scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run the repository's own checks
+        env:
+          COMMANDS: ${{ inputs.run }}
+        run: bash -euo pipefail -c "$COMMANDS"
+      - name: No new high or critical advisory
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          list() {
+            npm audit --package-lock-only --json > "$1.raw" || true
+            jq -e '.vulnerabilities' "$1.raw" > /dev/null || { cat "$1.raw"; echo "npm audit gave no answer"; exit 1; }
+            jq -r '.vulnerabilities[].via[] | objects | select(.severity == "high" or .severity == "critical") | "\(.name) \(.url)"' "$1.raw" | sort -u > "$1"
+          }
+          list "$RUNNER_TEMP/head"
+          echo "High or critical now: $(wc -l < "$RUNNER_TEMP/head")"
+          cat "$RUNNER_TEMP/head"
+          [ -n "$BASE" ] || exit 0
+          git cat-file -e "$BASE:./package-lock.json" 2>/dev/null || { echo "New lockfile: nothing to compare with"; [ ! -s "$RUNNER_TEMP/head" ]; exit; }
+          mkdir "$RUNNER_TEMP/old"
+          git show "$BASE:./package.json" > "$RUNNER_TEMP/old/package.json"
+          git show "$BASE:./package-lock.json" > "$RUNNER_TEMP/old/package-lock.json"
+          cd "$RUNNER_TEMP/old"
+          list "$RUNNER_TEMP/base"
+          new=$(comm -13 "$RUNNER_TEMP/base" "$RUNNER_TEMP/head")
+          [ -z "$new" ] || { echo "This change adds:"; echo "$new"; exit 1; }
+
+  verified:
+    name: verified
+    needs: check
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every folder passed
+        env:
+          RESULT: ${{ needs.check.result }}
+        run: '[ "$RESULT" = success ]'
