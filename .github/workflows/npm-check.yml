@@ -43,19 +43,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
       - name: Install exactly what the lockfile says, without package scripts
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run the repository's own checks
-        env:
-          COMMANDS: ${{ inputs.run }}
-        run: bash -euo pipefail -c "$COMMANDS"
       - name: No new high or critical advisory
+        # Before the repository's own commands, which could change the lockfile. A pull request is checked out as a merge
+        # commit, so its first parent is exactly what it would land on. Other events only report.
+        shell: bash
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
         run: |
           list() {
             npm audit --package-lock-only --json > "$1.raw" || true
@@ -65,15 +64,19 @@ jobs:
           list "$RUNNER_TEMP/head"
           echo "High or critical now: $(wc -l < "$RUNNER_TEMP/head")"
           cat "$RUNNER_TEMP/head"
-          [ -n "$BASE" ] || exit 0
-          git cat-file -e "$BASE:./package-lock.json" 2>/dev/null || { echo "New lockfile: nothing to compare with"; [ ! -s "$RUNNER_TEMP/head" ]; exit; }
+          [ "$PULL_REQUEST" = true ] || exit 0
+          git cat-file -e "HEAD^1:./package-lock.json" 2>/dev/null || { echo "New lockfile: nothing to compare with"; [ ! -s "$RUNNER_TEMP/head" ]; exit; }
           mkdir "$RUNNER_TEMP/old"
-          git show "$BASE:./package.json" > "$RUNNER_TEMP/old/package.json"
-          git show "$BASE:./package-lock.json" > "$RUNNER_TEMP/old/package-lock.json"
+          git show "HEAD^1:./package.json" > "$RUNNER_TEMP/old/package.json"
+          git show "HEAD^1:./package-lock.json" > "$RUNNER_TEMP/old/package-lock.json"
           cd "$RUNNER_TEMP/old"
           list "$RUNNER_TEMP/base"
           new=$(comm -13 "$RUNNER_TEMP/base" "$RUNNER_TEMP/head")
           [ -z "$new" ] || { echo "This change adds:"; echo "$new"; exit 1; }
+      - name: Run the repository's own checks
+        env:
+          COMMANDS: ${{ inputs.run }}
+        run: bash -euo pipefail -c "$COMMANDS"
 
   verified:
     name: verified
