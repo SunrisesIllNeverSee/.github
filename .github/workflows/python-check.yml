@@ -1,0 +1,72 @@
+# Shared Python check for repositories whose manifests give version ranges. A repository calls it with:
+#
+#   jobs:
+#     python:
+#       uses: SunrisesIllNeverSee/.github/.github/workflows/python-check.yml@main
+#       with:
+#         install: -e '.[dev]'
+#
+# The result to require is "python / verified".
+name: Python check
+
+on:
+  workflow_call:
+    inputs:
+      directory:
+        type: string
+        default: .
+      python-version:
+        type: string
+        default: '3.12'
+      setup:
+        description: Optional commands to run first, such as a system package
+        type: string
+        default: ''
+      install:
+        description: Arguments for pip install
+        type: string
+        required: true
+      run:
+        type: string
+        default: python -m pytest -q
+
+permissions:
+  contents: read
+
+jobs:
+  verified:
+    name: verified
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Set up
+        if: inputs.setup != ''
+        env:
+          COMMANDS: ${{ inputs.setup }}
+        run: bash -euo pipefail -c "$COMMANDS"
+      - name: Install
+        env:
+          INSTALL: ${{ inputs.install }}
+        run: |
+          bash -euo pipefail -c "python -m pip install $INSTALL"
+          python -m pip check
+      - name: Run the repository's own checks
+        env:
+          COMMANDS: ${{ inputs.run }}
+        run: bash -euo pipefail -c "$COMMANDS"
+      - name: Report known vulnerabilities in what was installed
+        # A report, not a gate: with version ranges the answer depends on the day, and Dependabot raises the alert.
+        continue-on-error: true
+        run: |
+          python -m pip freeze --exclude-editable > "$RUNNER_TEMP/installed.txt"
+          pipx run pip-audit --no-deps --disable-pip -r "$RUNNER_TEMP/installed.txt"
