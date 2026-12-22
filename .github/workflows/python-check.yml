@@ -69,4 +69,4 @@ jobs:
         continue-on-error: true
         run: |
           python -m pip freeze --exclude-editable > "$RUNNER_TEMP/installed.txt"
-          pipx run pip-audit --no-deps --disable-pip -r "$RUNNER_TEMP/installed.txt"
+          pipx run pip-audit==2.10.1 --no-deps --disable-pip -r "$RUNNER_TEMP/installed.txt"
